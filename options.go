@@ -7,6 +7,10 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Config is the per-provider configuration. Providers expose New(opts...)
@@ -20,6 +24,35 @@ type Config struct {
 	// Extra holds provider-specific options (e.g. Azure api-version,
 	// AWS region, GCP project). Providers document the keys they read.
 	Extra map[string]any
+
+	// TracerProvider supplies OpenTelemetry trace spans. Nil uses the global
+	// OpenTelemetry TracerProvider (which is a no-op until configured).
+	TracerProvider trace.TracerProvider
+
+	// MeterProvider supplies OpenTelemetry metrics. Nil uses the global
+	// OpenTelemetry MeterProvider (which is a no-op until configured).
+	MeterProvider metric.MeterProvider
+}
+
+// InstrumentationScope identifies tracers and meters created by llmrouter.
+const InstrumentationScope = "github.com/elloloop/llmrouter"
+
+// TracerProviderOrDefault returns c.TracerProvider when set, or
+// otel.GetTracerProvider() otherwise.
+func (c *Config) TracerProviderOrDefault() trace.TracerProvider {
+	if c != nil && c.TracerProvider != nil {
+		return c.TracerProvider
+	}
+	return otel.GetTracerProvider()
+}
+
+// MeterProviderOrDefault returns c.MeterProvider when set, or
+// otel.GetMeterProvider() otherwise.
+func (c *Config) MeterProviderOrDefault() metric.MeterProvider {
+	if c != nil && c.MeterProvider != nil {
+		return c.MeterProvider
+	}
+	return otel.GetMeterProvider()
 }
 
 // Option mutates a Config. Use the With* constructors below.
@@ -101,6 +134,24 @@ func WithTimeout(d time.Duration) Option {
 			return errors.New("timeout must be positive")
 		}
 		c.Timeout = d
+		return nil
+	}
+}
+
+// WithTracerProvider supplies a custom OpenTelemetry TracerProvider for
+// client spans. Passing nil leaves the global TracerProvider active.
+func WithTracerProvider(tp trace.TracerProvider) Option {
+	return func(c *Config) error {
+		c.TracerProvider = tp
+		return nil
+	}
+}
+
+// WithMeterProvider supplies a custom OpenTelemetry MeterProvider for
+// client metrics. Passing nil leaves the global MeterProvider active.
+func WithMeterProvider(mp metric.MeterProvider) Option {
+	return func(c *Config) error {
+		c.MeterProvider = mp
 		return nil
 	}
 }

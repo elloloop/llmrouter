@@ -188,10 +188,7 @@ func buildBedrock(family ModelFamily, req Request) (llmrouter.Provider, error) {
 	if region == "" {
 		return nil, missingCreds(family, PlatformBedrock, "AWS region (set Credentials.AWSRegion or AWS_REGION env var)")
 	}
-	opts := []llmrouter.Option{bedrock.WithRegion(region)}
-	if req.HTTPClient != nil {
-		opts = append(opts, llmrouter.WithHTTPClient(req.HTTPClient))
-	}
+	opts := appendRequestOpts([]llmrouter.Option{bedrock.WithRegion(region)}, req)
 	return asProvider(bedrock.New(opts...))
 }
 
@@ -208,13 +205,10 @@ func buildVertex(family ModelFamily, req Request) (llmrouter.Provider, error) {
 	}
 	switch family {
 	case FamilyGemini:
-		opts := []llmrouter.Option{
+		opts := appendRequestOpts([]llmrouter.Option{
 			vertex.WithProject(project),
 			vertex.WithRegion(req.Credentials.GCPRegion),
-		}
-		if req.HTTPClient != nil {
-			opts = append(opts, llmrouter.WithHTTPClient(req.HTTPClient))
-		}
+		}, req)
 		return asProvider(vertex.New(opts...))
 	case FamilyAnthropic:
 		// TODO: enable once providers/vertexanthropic lands and compiles.
@@ -250,15 +244,12 @@ func buildAzure(family ModelFamily, req Request) (llmrouter.Provider, error) {
 		if req.Credentials.AzureDeployment == "" {
 			return nil, missingCreds(family, PlatformAzure, "Azure deployment name (set Credentials.AzureDeployment)")
 		}
-		opts := []llmrouter.Option{
+		opts := appendRequestOpts([]llmrouter.Option{
 			llmrouter.WithAPIKey(apiKey),
 			llmrouter.WithBaseURL(baseURL),
 			azureopenai.WithDeployment(req.Credentials.AzureDeployment),
 			azureopenai.WithAPIVersion(apiVersion),
-		}
-		if req.HTTPClient != nil {
-			opts = append(opts, llmrouter.WithHTTPClient(req.HTTPClient))
-		}
+		}, req)
 		return asProvider(azureopenai.New(opts...))
 	case FamilyAnthropic:
 		opts := []llmrouter.Option{
@@ -269,9 +260,7 @@ func buildAzure(family ModelFamily, req Request) (llmrouter.Provider, error) {
 		if req.Credentials.AzureDeployment != "" {
 			opts = append(opts, azureanthropic.WithDeployment(req.Credentials.AzureDeployment))
 		}
-		if req.HTTPClient != nil {
-			opts = append(opts, llmrouter.WithHTTPClient(req.HTTPClient))
-		}
+		opts = appendRequestOpts(opts, req)
 		return asProvider(azureanthropic.New(opts...))
 	case FamilyLlama, FamilyMistral, FamilyCohere, FamilyOther:
 		// TODO: enable once providers/azureserverless lands and compiles.
@@ -304,11 +293,20 @@ func buildOpenAICompat(family ModelFamily, platform Platform, req Request, ctor 
 }
 
 // baseOpts is the standard option slice for any provider that accepts
-// WithAPIKey + an optional HTTPClient.
+// WithAPIKey + shared request options (HTTPClient, TracerProvider, MeterProvider).
 func baseOpts(apiKey string, req Request) []llmrouter.Option {
-	opts := []llmrouter.Option{llmrouter.WithAPIKey(apiKey)}
+	return appendRequestOpts([]llmrouter.Option{llmrouter.WithAPIKey(apiKey)}, req)
+}
+
+func appendRequestOpts(opts []llmrouter.Option, req Request) []llmrouter.Option {
 	if req.HTTPClient != nil {
 		opts = append(opts, llmrouter.WithHTTPClient(req.HTTPClient))
+	}
+	if req.TracerProvider != nil {
+		opts = append(opts, llmrouter.WithTracerProvider(req.TracerProvider))
+	}
+	if req.MeterProvider != nil {
+		opts = append(opts, llmrouter.WithMeterProvider(req.MeterProvider))
 	}
 	return opts
 }
