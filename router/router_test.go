@@ -4,6 +4,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/elloloop/llmrouter"
 )
 
 // clearEnv unsets every env var the router reads so tests have a clean
@@ -917,4 +922,20 @@ func containsPlatform(s []Platform, p Platform) bool {
 		}
 	}
 	return false
+}
+
+func TestAppendRequestOptsForwardsTelemetryProviders(t *testing.T) {
+	tp := tracenoop.NewTracerProvider()
+	mp := metricnoop.NewMeterProvider()
+	opts := appendRequestOpts(nil, Request{
+		TracerProvider: tp,
+		MeterProvider:  mp,
+	})
+	cfg, err := llmrouter.NewConfig(opts...)
+	if err != nil {
+		t.Fatalf("NewConfig: %v", err)
+	}
+	if cfg.TracerProvider != tp || cfg.MeterProvider != mp {
+		t.Fatalf("telemetry providers not forwarded: tp=%v mp=%v", cfg.TracerProvider, cfg.MeterProvider)
+	}
 }

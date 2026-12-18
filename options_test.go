@@ -2,10 +2,19 @@ package llmrouter_test
 
 import (
 	"errors"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/elloloop/llmrouter"
 )
@@ -397,5 +406,76 @@ func TestErrInvalidConfig_Sentinel(t *testing.T) {
 	wrapped := errors.New("not it")
 	if errors.Is(wrapped, llmrouter.ErrInvalidConfig) {
 		t.Fatal("unrelated error should not match sentinel")
+	}
+}
+
+func TestWithTelemetryProviders(t *testing.T) {
+	c, err := llmrouter.NewConfig(llmrouter.WithAPIKey("k"))
+	if err != nil {
+		t.Fatalf("NewConfig: %v", err)
+	}
+	if c.TracerProviderOrDefault() != otel.GetTracerProvider() {
+		t.Fatal("expected default global TracerProvider when unset")
+	}
+	if c.MeterProviderOrDefault() != otel.GetMeterProvider() {
+		t.Fatal("expected default global MeterProvider when unset")
+	}
+
+	tp := tracenoop.NewTracerProvider()
+	mp := metricnoop.NewMeterProvider()
+	c, err = llmrouter.NewConfig(
+		llmrouter.WithAPIKey("k"),
+		llmrouter.WithTracerProvider(tp),
+		llmrouter.WithMeterProvider(mp),
+	)
+	if err != nil {
+		t.Fatalf("NewConfig with providers: %v", err)
+	}
+	if c.TracerProviderOrDefault() != tp {
+		t.Fatal("expected custom TracerProvider")
+	}
+	if c.MeterProviderOrDefault() != mp {
+		t.Fatal("expected custom MeterProvider")
+	}
+
+	var nilCfg *llmrouter.Config
+	if nilCfg.TracerProviderOrDefault() != otel.GetTracerProvider() || nilCfg.MeterProviderOrDefault() != otel.GetMeterProvider() {
+		t.Fatal("nil Config should fall back to global OTel providers")
+	}
+}
+
+func TestLibraryDoesNotImportOTelSDKOrReadOTelEnv(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			if d != nil && d.IsDir() && (d.Name() == ".git" || d.Name() == "docs-site" || d.Name() == "examples") {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, perr := parser.ParseFile(fset, path, nil, 0)
+		if perr != nil {
+			return perr
+		}
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			if strings.HasPrefix(p, "go.opentelemetry.io/otel/sdk") || strings.HasPrefix(p, "go.opentelemetry.io/otel/exporters") {
+				t.Errorf("%s imports disallowed OTel SDK/exporter package %s", path, p)
+			}
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if strings.Contains(string(raw), `"OTEL_`) {
+			t.Errorf("%s reads OTEL_* environment variables directly", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkDir: %v", err)
 	}
 }

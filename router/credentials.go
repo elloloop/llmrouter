@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Credentials carries per-platform authentication + config. The router
@@ -98,13 +101,16 @@ var DefaultEnvVars = EnvVars{
 }
 
 // Request is the full resolution input. Model and Platform are required
-// (PlatformAuto picks one); Credentials are platform-specific. HTTPClient
-// is optional and forwarded to the underlying provider when supported.
+// (PlatformAuto picks one); Credentials are platform-specific. HTTPClient,
+// TracerProvider, and MeterProvider are optional and forwarded to the
+// underlying provider when supported.
 type Request struct {
-	Model       string
-	Platform    Platform
-	Credentials Credentials
-	HTTPClient  *http.Client
+	Model          string
+	Platform       Platform
+	Credentials    Credentials
+	HTTPClient     *http.Client
+	TracerProvider trace.TracerProvider
+	MeterProvider  metric.MeterProvider
 }
 
 // directAPIKeyForFamily returns the env var name that holds the direct
