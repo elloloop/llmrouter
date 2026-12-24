@@ -317,6 +317,18 @@ llmrouter.WithExtra("region", "us-central1")`} />
     superset of options when you have provider-selecting code.
   </p>
 
+  <h3><code>WithTracerProvider</code> and <code>WithMeterProvider</code></h3>
+  <p>
+    Attach opt-in OpenTelemetry trace and metric providers without pulling an SDK into your library dependency tree.
+    When omitted (<code>nil</code>), <code>llmrouter</code> resolves the global OpenTelemetry providers (no-op unless configured by the host application).
+    See the <a href="/llmrouter/docs/guides/opentelemetry/">OpenTelemetry Observability guide</a>.
+  </p>
+  <Code lang="go" code={`p, err := openai.New(
+    llmrouter.WithAPIKey(os.Getenv("OPENAI_API_KEY")),
+    llmrouter.WithTracerProvider(tp),
+    llmrouter.WithMeterProvider(mp),
+)`} />
+
   <h2>Validation</h2>
   <p>
     Options validate eagerly. <code>NewConfig</code> walks them in

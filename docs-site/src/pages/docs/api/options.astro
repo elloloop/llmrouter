@@ -22,11 +22,13 @@ import { Code } from "astro-expressive-code/components";
   </p>
 
   <Code lang="go" code={`type Config struct {
-    APIKey     string
-    BaseURL    string
-    HTTPClient *http.Client
-    Timeout    time.Duration
-    Extra      map[string]any
+    APIKey         string
+    BaseURL        string
+    HTTPClient     *http.Client
+    Timeout        time.Duration
+    TracerProvider trace.TracerProvider
+    MeterProvider  metric.MeterProvider
+    Extra          map[string]any
 }`} />
 
   <dl>
@@ -38,6 +40,10 @@ import { Code } from "astro-expressive-code/components";
     <dd>The HTTP client used for every request. Lazy default constructed by <a href="#config-http"><code>HTTP()</code></a> when nil.</dd>
     <dt><code>Timeout</code></dt>
     <dd>Per-request timeout applied to the default HTTP client. Default: <code>120 * time.Second</code>. Ignored if <code>HTTPClient</code> was supplied.</dd>
+    <dt><code>TracerProvider</code></dt>
+    <dd>Optional OpenTelemetry <code>trace.TracerProvider</code> for client spans. Default: <code>nil</code> (falls back to global OpenTelemetry provider, no-op unless configured).</dd>
+    <dt><code>MeterProvider</code></dt>
+    <dd>Optional OpenTelemetry <code>metric.MeterProvider</code> for client metrics. Default: <code>nil</code> (falls back to global OpenTelemetry provider, no-op unless configured).</dd>
     <dt><code>Extra</code></dt>
     <dd>Free-form bag for provider-specific knobs (Azure <code>api-version</code>, AWS <code>region</code>, GCP <code>project</code>, &hellip;). Each provider documents the keys it reads.</dd>
   </dl>
@@ -185,6 +191,22 @@ p, err := openai.New(
     llmrouter.WithAPIKey(os.Getenv("OPENAI_API_KEY")),
     llmrouter.WithTimeout(30 * time.Second),
 )`} />
+
+  <h2 id="withtracerprovider">WithTracerProvider</h2>
+  <Code lang="go" code={`func WithTracerProvider(tp trace.TracerProvider) Option`} />
+  <p>
+    Supplies a custom OpenTelemetry <code>trace.TracerProvider</code> for client spans.
+    Passing <code>nil</code> leaves the global OpenTelemetry <code>TracerProvider</code> active (no-op by default). Source:
+    <a href="https://github.com/elloloop/llmrouter/blob/main/options.go#L143">options.go#L143</a>.
+  </p>
+
+  <h2 id="withmeterprovider">WithMeterProvider</h2>
+  <Code lang="go" code={`func WithMeterProvider(mp metric.MeterProvider) Option`} />
+  <p>
+    Supplies a custom OpenTelemetry <code>metric.MeterProvider</code> for client metrics.
+    Passing <code>nil</code> leaves the global OpenTelemetry <code>MeterProvider</code> active (no-op by default). Source:
+    <a href="https://github.com/elloloop/llmrouter/blob/main/options.go#L152">options.go#L152</a>.
+  </p>
 
   <h2 id="withextra">WithExtra</h2>
   <Code lang="go" code={`func WithExtra(key string, value any) Option`} />

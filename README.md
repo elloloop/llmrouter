@@ -248,7 +248,23 @@ See the [full roadmap](https://elloloop.github.io/llmrouter/docs/project/roadmap
 - **v0.7:** Anthropic native embeddings when GA, additional realtime providers, gateway-side circuit-breaker primitives.
 - **v1.0:** API freeze. Until then, expect minor breakages between minor versions — pinned modules are recommended.
 
-See the [CHANGELOG](./CHANGELOG.md) for shipped releases.
+See the [CHANGELOG](./CHANGELOG.md) for shipped releases and [UPGRADE.md](./UPGRADE.md) for upgrade notes.
+
+## Observability (OpenTelemetry)
+
+`llmrouter` is instrumented with OpenTelemetry GenAI semantic conventions using the API-only packages (`go.opentelemetry.io/otel/trace` and `go.opentelemetry.io/otel/metric`). Telemetry is a no-op by default and never reads `OTEL_*` environment variables or initializes an SDK on its own.
+
+Pass explicit providers via `llmrouter.WithTracerProvider` / `llmrouter.WithMeterProvider` (or `router.Request.TracerProvider` / `router.Request.MeterProvider`), or register global OpenTelemetry providers in your application:
+
+```go
+p, err := openai.New(
+    llmrouter.WithAPIKey(os.Getenv("OPENAI_API_KEY")),
+    llmrouter.WithTracerProvider(tp),
+    llmrouter.WithMeterProvider(mp),
+)
+```
+
+Exported spans and metrics include `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.client.time_to_first_chunk`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.client.operation.duration`, and `gen_ai.client.token.usage`. Prompts, completions, transcripts, audio payloads, API keys, and upstream error bodies are never recorded. See [Upgrade Notes](./UPGRADE.md) and the [OpenTelemetry guide](https://elloloop.github.io/llmrouter/docs/guides/opentelemetry/) for details.
 
 ## Contributing
 

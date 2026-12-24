@@ -171,10 +171,12 @@ const (
     <a href="https://github.com/elloloop/llmrouter/blob/main/router/credentials.go#L103">router/credentials.go#L103</a>.
   </p>
   <Code lang="go" code={`type Request struct {
-    Model       string         // required; e.g. "claude-3-5-sonnet-20241022"
-    Platform    Platform       // PlatformAuto picks from autoPreference
-    Credentials Credentials    // platform-specific auth fields
-    HTTPClient  *http.Client   // optional; forwarded when the provider supports it
+    Model          string               // required; e.g. "claude-3-5-sonnet-20241022"
+    Platform       Platform             // PlatformAuto picks from autoPreference
+    Credentials    Credentials          // platform-specific auth fields
+    HTTPClient     *http.Client         // optional; forwarded when the provider supports it
+    TracerProvider trace.TracerProvider // optional; forwarded for client spans
+    MeterProvider  metric.MeterProvider // optional; forwarded for client metrics
 }`} />
 
   <h2 id="envvars">EnvVars</h2>
