@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/elloloop/llmrouter/compare/v1.1.0...v1.2.0) (2026-12-24)
+
+
+### Features
+
+* **otel:** add WithTracerProvider and WithMeterProvider API options ([#21](https://github.com/elloloop/llmrouter/issues/21)) ([055f163](https://github.com/elloloop/llmrouter/commit/055f163dcf9032bb26076e0f4d93f4445fa4603f))
+* **otel:** instrument GenAI client spans, TTFT, and metrics across providers ([#23](https://github.com/elloloop/llmrouter/issues/23)) ([d177620](https://github.com/elloloop/llmrouter/commit/d177620de852adf3b4a6c970a2720be712a51d74))
+
 ## [1.1.0](https://github.com/elloloop/llmrouter/compare/v1.0.1...v1.1.0) (2026-10-12)
 
 
