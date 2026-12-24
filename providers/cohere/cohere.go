@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -56,15 +57,17 @@ func (p *Provider) Name() string { return providerName }
 // CompletionStream issues a streaming /v2/chat request and returns a
 // Stream that yields OpenAI-shaped chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	body, err := buildCohereBody(req)
 	if err != nil {
-		return nil, fmt.Errorf("cohere: build request: %w", err)
+		return nil, tel.Fail(fmt.Errorf("cohere: build request: %w", err))
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.cfg.BaseURL+"/chat", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
@@ -72,19 +75,20 @@ func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatReque
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("cohere: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("cohere: http: %w", err))
 	}
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, errBodyCap))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pump(sctx, resp, req.Model, hooks)
 	return stream, nil
 }

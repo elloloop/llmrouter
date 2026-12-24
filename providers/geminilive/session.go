@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // sessionEventBuffer sizes the buffered Events channel. Live audio
@@ -261,6 +262,12 @@ func (s *Session) writeRaw(ctx context.Context, payload []byte) error {
 // Session emits setup.complete as its first event, then begins emitting
 // translated server frames on Events().
 func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, error) {
+	model := cfg.Model
+	if model == "" {
+		model = defaultModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpRealtime, providerName, model)
+
 	dialURL := buildLiveURL(p.cfg.BaseURL, p.cfg.APIKey)
 
 	conn, resp, err := websocket.Dial(ctx, dialURL, &websocket.DialOptions{
@@ -268,9 +275,9 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	})
 	if err != nil {
 		if upErr := upstreamFromHandshake(resp, err); upErr != nil {
-			return nil, upErr
+			return nil, tel.Fail(upErr)
 		}
-		return nil, fmt.Errorf("geminilive: dial live ws: %w", err)
+		return nil, tel.Fail(fmt.Errorf("geminilive: dial live ws: %w", err))
 	}
 	conn.SetReadLimit(liveReadLimit)
 
@@ -280,11 +287,11 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	setupPayload, err := buildSetup(cfg)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "marshal setup")
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if err := conn.Write(ctx, websocket.MessageText, setupPayload); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "write setup")
-		return nil, fmt.Errorf("geminilive: write initial setup: %w", err)
+		return nil, tel.Fail(fmt.Errorf("geminilive: write initial setup: %w", err))
 	}
 
 	// Wait for setupComplete (bounded by setupAckTimeout). Without a
@@ -294,7 +301,7 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	ackCancel()
 	if ackErr != nil {
 		_ = conn.Close(websocket.StatusProtocolError, "no setup ack")
-		return nil, ackErr
+		return nil, tel.Fail(ackErr)
 	}
 
 	pumpCtx, cancel := context.WithCancel(ctx)
@@ -310,6 +317,7 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	s.events <- SessionEvent{Type: EventTypeSetupComplete, Raw: ackRaw}
 
 	go s.pump(pumpCtx)
+	tel.Finish(model, nil, nil)
 	return s, nil
 }
 

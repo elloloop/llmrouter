@@ -45,6 +45,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // providerName is the stable id returned by Name().
@@ -122,39 +123,42 @@ func (p *Provider) Name() string { return providerName }
 // back in is OpenAI-compatible; bytes are preserved end-to-end via
 // Chunk.Raw for passthrough callers.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	body, err := buildRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	endpoint := strings.TrimRight(p.cfg.BaseURL, "/") + "/v1/chat/completions"
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
 
 	if err := p.applyAuth(ctx, hreq); err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
 		resp.Body.Close()
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pumpSSE(sctx, resp, hooks)
 	return stream, nil
 }

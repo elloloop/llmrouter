@@ -24,6 +24,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // streamSeq is the iterator type returned by genai.Models.GenerateContentStream.
@@ -189,10 +190,13 @@ func bytesExtra(c *llmrouter.Config, key string) ([]byte, bool) {
 // CompletionStream issues a streaming Vertex generateContent request and
 // returns a Stream that yields OpenAI-shaped chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	contents, systemInstruction := translateMessages(req.Messages)
 	genCfg := buildGenerateContentConfig(req, systemInstruction)
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	seq := p.client.Models.GenerateContentStream(sctx, req.Model, contents, genCfg)
 	go pump(sctx, seq, req.Model, hooks)
 	return stream, nil

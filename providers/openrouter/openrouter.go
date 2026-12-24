@@ -32,6 +32,7 @@ import (
 	"net/http"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 	"github.com/elloloop/llmrouter/providers/openai"
 )
 
@@ -108,7 +109,7 @@ func (p *Provider) Name() string { return providerName }
 // CompletionStream delegates to the inner openai provider and rewrites
 // any *llmrouter.ErrUpstream so its Provider field reads "openrouter".
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
-	stream, err := p.inner.CompletionStream(ctx, req)
+	stream, err := p.inner.CompletionStream(genaitel.WithProvider(ctx, providerName), req)
 	if err != nil {
 		return nil, rewriteUpstreamProvider(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // upstreamErrorCap caps the upstream error body included in ErrUpstream.
@@ -39,9 +40,15 @@ const ttsSSEPath = "/tts/sse"
 // Defaults: Model "sonic-2", Voice "79a125e8-cd45-4c13-8a67-188112f4dd22",
 // Format "pcm".
 func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultTTSModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, model)
+
 	body, err := buildSpeechRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	path := ttsBytesPath
@@ -54,7 +61,7 @@ func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llm
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.cfg.BaseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", acceptHeader)
@@ -63,19 +70,20 @@ func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llm
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("cartesia: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("cartesia: http: %w", err))
 	}
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
 		resp.Body.Close()
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
+	hooks = tel.WrapAudioHooks(hooks)
 	if req.Stream {
 		// SSE: the upstream Content-Type is text/event-stream, which is
 		// not the audio MIME — derive from the request format instead.

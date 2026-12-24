@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 	"github.com/google/uuid"
 )
 
@@ -112,17 +113,23 @@ func (rc *RealtimeContext) writeJSON(ctx context.Context, v any) error {
 //
 // Defaults: Model "sonic-2", Voice defaultVoiceID, Format "pcm".
 func (p *Provider) SpeakRealtime(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, *RealtimeContext, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultTTSModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, model)
+
 	dialURL := buildRealtimeURL(p.cfg.BaseURL, p.cfg.APIKey)
 
 	conn, _, err := websocket.Dial(ctx, dialURL, &websocket.DialOptions{
 		HTTPClient: p.cfg.HTTP(),
 	})
 	if err != nil {
-		return nil, nil, &llmrouter.ErrUpstream{
+		return nil, nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: 0,
 			Body:       err.Error(),
-		}
+		})
 	}
 	conn.SetReadLimit(realtimeReadLimit)
 
@@ -131,15 +138,16 @@ func (p *Provider) SpeakRealtime(ctx context.Context, req llmrouter.SpeechReques
 	initial, err := buildInitialRealtimeFrame(req, contextID)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "build initial frame failed")
-		return nil, nil, err
+		return nil, nil, tel.Fail(err)
 	}
 	if err := conn.Write(ctx, websocket.MessageText, initial); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "initial write failed")
-		return nil, nil, fmt.Errorf("cartesia: send initial realtime frame: %w", err)
+		return nil, nil, tel.Fail(fmt.Errorf("cartesia: send initial realtime frame: %w", err))
 	}
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = realtimeContentType(req.Format)
+	hooks = tel.WrapAudioHooks(hooks)
 
 	pumpCtx, pumpCancel := context.WithCancel(sctx)
 	rc := &RealtimeContext{

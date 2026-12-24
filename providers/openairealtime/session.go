@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // sessionEventBuffer sizes the buffered Events channel. Realtime audio
@@ -272,6 +273,7 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	if model == "" {
 		model = defaultModel
 	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpRealtime, providerName, model)
 
 	dialURL := buildRealtimeURL(p.cfg.BaseURL, model)
 
@@ -287,9 +289,9 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	})
 	if err != nil {
 		if upErr := upstreamFromHandshake(resp, err); upErr != nil {
-			return nil, upErr
+			return nil, tel.Fail(upErr)
 		}
-		return nil, fmt.Errorf("openairealtime: dial realtime ws: %w", err)
+		return nil, tel.Fail(fmt.Errorf("openairealtime: dial realtime ws: %w", err))
 	}
 	conn.SetReadLimit(realtimeReadLimit)
 
@@ -299,13 +301,14 @@ func (p *Provider) Connect(ctx context.Context, cfg SessionConfig) (*Session, er
 	initPayload, err := buildSessionUpdate(cfg)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "marshal session.update")
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if err := conn.Write(ctx, websocket.MessageText, initPayload); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "write session.update")
-		return nil, fmt.Errorf("openairealtime: write initial session.update: %w", err)
+		return nil, tel.Fail(fmt.Errorf("openairealtime: write initial session.update: %w", err))
 	}
 
+	tel.Finish(model, nil, nil)
 	pumpCtx, cancel := context.WithCancel(ctx)
 	s := &Session{
 		conn:   conn,

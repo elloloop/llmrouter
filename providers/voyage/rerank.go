@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // defaultRerankModel is used when RerankRequest.Model is empty. rerank-2 is
@@ -31,15 +32,21 @@ const defaultRerankModel = "rerank-2"
 // Non-2xx responses are surfaced as *llmrouter.ErrUpstream with up to 8 KiB
 // of the response body retained for diagnostics.
 func (p *Provider) Rerank(ctx context.Context, req llmrouter.RerankRequest) (*llmrouter.RerankResponse, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultRerankModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpRerank, providerName, model)
+
 	body, err := buildRerankRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.cfg.BaseURL+"/v1/rerank", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "application/json")
@@ -47,24 +54,29 @@ func (p *Provider) Rerank(ctx context.Context, req llmrouter.RerankRequest) (*ll
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("voyage: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("voyage: http: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, errBodyCap))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("voyage: read rerank body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("voyage: read rerank body: %w", err))
 	}
-	return decodeRerankResponse(raw)
+	out, err := decodeRerankResponse(raw)
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(out.Model, out.Usage, nil)
+	return out, nil
 }
 
 // buildRerankRequestBody assembles the outgoing JSON body for /v1/rerank.

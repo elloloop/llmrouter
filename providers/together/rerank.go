@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -39,15 +40,17 @@ const (
 //
 // Non-2xx responses are surfaced as *llmrouter.ErrUpstream{Provider:"together"}.
 func (p *Provider) Rerank(ctx context.Context, req llmrouter.RerankRequest) (*llmrouter.RerankResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpRerank, providerName, resolveRerankModel(req.Model))
+
 	body, err := buildRerankRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.baseURL+"/rerank", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "application/json")
@@ -55,24 +58,29 @@ func (p *Provider) Rerank(ctx context.Context, req llmrouter.RerankRequest) (*ll
 
 	resp, err := p.httpClient.Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("together: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("together: http: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, rerankErrBodyCap))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("together: read rerank body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("together: read rerank body: %w", err))
 	}
-	return decodeRerankResponse(raw, resolveRerankModel(req.Model))
+	out, err := decodeRerankResponse(raw, resolveRerankModel(req.Model))
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(out.Model, out.Usage, nil)
+	return out, nil
 }
 
 // buildRerankRequestBody assembles the outgoing JSON body for /rerank.

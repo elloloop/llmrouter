@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // CompletionLimits supplies explicit bounds on serialized native request and
@@ -74,16 +75,17 @@ func (p *Provider) Complete(ctx context.Context, request llmrouter.ChatRequest, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, request.Model)
 	body, err := buildMessagesBody(request, false)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid native completion request", llmrouter.ErrInvalidConfig)
+		return nil, tel.Fail(fmt.Errorf("%w: invalid native completion request", llmrouter.ErrInvalidConfig))
 	}
 	if int64(len(body)) > limits.MaxRequestBytes {
-		return nil, ErrRequestTooLarge
+		return nil, tel.Fail(ErrRequestTooLarge)
 	}
 	hreq, err := p.messageRequest(ctx, body, "application/json")
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid message endpoint", llmrouter.ErrInvalidConfig)
+		return nil, tel.Fail(fmt.Errorf("%w: invalid message endpoint", llmrouter.ErrInvalidConfig))
 	}
 	hreq.GetBody = nil
 	client := http.Client{Timeout: p.cfg.Timeout}
@@ -94,24 +96,52 @@ func (p *Provider) Complete(ctx context.Context, request llmrouter.ChatRequest, 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(hreq)
 	if err != nil {
-		return nil, completionTransportError(ctx)
+		terr := completionTransportError(ctx)
+		_ = tel.Fail(terr)
+		return nil, terr
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		_ = tel.Fail(&llmrouter.ErrUpstream{Provider: providerName, StatusCode: response.StatusCode})
 		return nil, &HTTPStatusError{StatusCode: response.StatusCode}
 	}
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		return nil, ErrInvalidResponse
+		return nil, tel.Fail(ErrInvalidResponse)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, limits.MaxResponseBytes+1))
 	if err != nil {
-		return nil, completionTransportError(ctx)
+		terr := completionTransportError(ctx)
+		_ = tel.Fail(terr)
+		return nil, terr
 	}
 	if int64(len(raw)) > limits.MaxResponseBytes {
-		return nil, ErrResponseTooLarge
+		return nil, tel.Fail(ErrResponseTooLarge)
 	}
-	return decodeMessageResponse(raw)
+	msg, err := decodeMessageResponse(raw)
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(msg.Model, parseMessageUsage(msg.Usage), nil)
+	return msg, nil
+}
+
+func parseMessageUsage(raw json.RawMessage) *llmrouter.Usage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var u struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	}
+	if json.Unmarshal(raw, &u) != nil || (u.InputTokens == 0 && u.OutputTokens == 0) {
+		return nil
+	}
+	return &llmrouter.Usage{
+		PromptTokens:     u.InputTokens,
+		CompletionTokens: u.OutputTokens,
+		TotalTokens:      u.InputTokens + u.OutputTokens,
+	}
 }
 
 func completionTransportError(ctx context.Context) error {
