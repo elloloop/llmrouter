@@ -1,0 +1,55 @@
+---
+import DocsLayout from "../../../layouts/DocsLayout.astro";
+import { Code } from "astro-expressive-code/components";
+---
+
+<DocsLayout title="OpenTelemetry Observability">
+  <h1>OpenTelemetry Observability</h1>
+  <p>
+    <code>llmrouter</code> emits OpenTelemetry GenAI semantic-convention spans and
+    metrics using OpenTelemetry's API packages only. Telemetry is completely
+    opt-in (no-op by default) and never initializes an SDK, starts an exporter,
+    emits logs, or reads <code>OTEL_*</code> environment variables inside the
+    library.
+  </p>
+
+  <h2>Configuration</h2>
+  <p>
+    Hosts can enable observability in either of two ways:
+  </p>
+  <ul>
+    <li>Register global OpenTelemetry providers (<code>otel.SetTracerProvider</code> and <code>otel.SetMeterProvider</code>).</li>
+    <li>Pass explicit providers via <code>llmrouter.WithTracerProvider(tp)</code> and <code>llmrouter.WithMeterProvider(mp)</code> (or on <code>router.Request</code>).</li>
+  </ul>
+
+  <Code lang="go" code={`tp := sdktrace.NewTracerProvider(/* exporter / sampler */)
+mp := sdkmetric.NewMeterProvider(/* periodic reader */)
+
+p, err := openai.New(
+    llmrouter.WithAPIKey(os.Getenv("OPENAI_API_KEY")),
+    llmrouter.WithTracerProvider(tp),
+    llmrouter.WithMeterProvider(mp),
+)`} />
+
+  <h2>Emitted Telemetry</h2>
+  <p>Instrumentation scope: <code>github.com/elloloop/llmrouter</code>.</p>
+  <ul>
+    <li>
+      <strong>Client spans</strong> across <code>chat</code>, <code>embeddings</code>, <code>rerank</code>, <code>tts</code>, <code>stt</code>, and <code>realtime</code> with attributes:
+      <code>gen_ai.operation.name</code>, <code>gen_ai.provider.name</code>,
+      <code>gen_ai.request.model</code>, <code>gen_ai.response.model</code>,
+      <code>gen_ai.client.time_to_first_chunk</code>, <code>gen_ai.usage.input_tokens</code>,
+      <code>gen_ai.usage.output_tokens</code>, and low-cardinality <code>error.type</code>.
+    </li>
+    <li>
+      <strong>Client metrics</strong>: <code>gen_ai.client.operation.duration</code> (<code>s</code> histogram) and <code>gen_ai.client.token.usage</code> (<code>{"{token}"}</code> counter split by <code>gen_ai.token.type</code>).
+    </li>
+  </ul>
+
+  <h2>Privacy Guarantees</h2>
+  <p>
+    No span attribute, status description, or metric label ever includes prompts,
+    completions, transcripts, audio payloads, API keys, end-user or tenant IDs,
+    or upstream error response bodies.
+  </p>
+</DocsLayout>

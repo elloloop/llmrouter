@@ -77,6 +77,7 @@ export const sidebarSections: NavSection[] = [
       { label: "Custom HTTP Client & Retries", href: `${BASE}/guides/custom-http-client` },
       { label: "Cancellation & Timeouts", href: `${BASE}/guides/cancellation-timeouts` },
       { label: "Byte-passthrough Proxy", href: `${BASE}/guides/byte-passthrough-proxy` },
+      { label: "OpenTelemetry Observability", href: `${BASE}/guides/opentelemetry` },
     ],
   },
   {
