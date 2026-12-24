@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // ttsStreamChunkSize is the byte budget per streamed audio chunk.
@@ -35,15 +36,21 @@ const errorBodySnippetLimit = 1024
 // req.Raw, when present, is merged OVER the typed body so callers can
 // thread provider-specific extras such as `voice_settings`.
 func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultTTSModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, model)
+
 	body, err := buildSpeechRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	url := buildSpeechURL(p.cfg.BaseURL, req)
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", acceptForFormat(req.Format))
@@ -51,20 +58,21 @@ func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llm
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if resp.StatusCode >= 400 {
 		snippet := readErrorBody(resp.Body, errorBodySnippetLimit)
 		resp.Body.Close()
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = resp.Header.Get("Content-Type")
+	hooks = tel.WrapAudioHooks(hooks)
 	go pumpAudio(sctx, resp, req.Stream, hooks)
 	return stream, nil
 }

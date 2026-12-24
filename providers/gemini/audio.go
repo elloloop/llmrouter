@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // generateContentSuffix is the URL suffix for the unary generateContent
@@ -30,31 +31,34 @@ const generateContentSuffix = ":generateContent"
 // to "audio/wav". Otherwise the bytes pass through with their reported
 // MIME type.
 func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("gemini: speak requires model")
+		return nil, tel.Fail(fmt.Errorf("gemini: speak requires model"))
 	}
 	if req.Input == "" {
-		return nil, fmt.Errorf("gemini: speak requires input")
+		return nil, tel.Fail(fmt.Errorf("gemini: speak requires input"))
 	}
 
 	body, err := buildSpeakBody(req)
 	if err != nil {
-		return nil, fmt.Errorf("gemini: build speak body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("gemini: build speak body: %w", err))
 	}
 	url := fmt.Sprintf("%s/models/%s%s", p.cfg.BaseURL, req.Model, generateContentSuffix)
 	raw, err := p.doAudio(ctx, url, body)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	mime, audio, err := decodeSpeakResponse(raw)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	contentType, data := finalizeAudio(req.Format, mime, audio)
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = contentType
+	hooks = tel.WrapAudioHooks(hooks)
 	go func() {
 		if sctx.Err() != nil {
 			hooks.Finish(sctx.Err())
@@ -209,33 +213,36 @@ func wrapPCMAsWAV(pcm []byte, sampleRate, channels, bitsPerSample int) []byte {
 // The response is emitted as a single Final TranscriptSegment containing
 // the model's text. Gemini does not return word-level timing in this mode.
 func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("gemini: transcribe requires model")
+		return nil, tel.Fail(fmt.Errorf("gemini: transcribe requires model"))
 	}
 	if req.Audio == nil {
-		return nil, fmt.Errorf("gemini: transcribe requires audio")
+		return nil, tel.Fail(fmt.Errorf("gemini: transcribe requires audio"))
 	}
 
 	audioBytes, err := io.ReadAll(req.Audio)
 	if err != nil {
-		return nil, fmt.Errorf("gemini: read audio: %w", err)
+		return nil, tel.Fail(fmt.Errorf("gemini: read audio: %w", err))
 	}
 
 	body, err := buildTranscribeBody(req, audioBytes)
 	if err != nil {
-		return nil, fmt.Errorf("gemini: build transcribe body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("gemini: build transcribe body: %w", err))
 	}
 	url := fmt.Sprintf("%s/models/%s%s", p.cfg.BaseURL, req.Model, generateContentSuffix)
 	raw, err := p.doAudio(ctx, url, body)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	text, err := decodeTranscribeResponse(raw)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	stream, sctx, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 	go func() {
 		if sctx.Err() != nil {
 			hooks.Finish(sctx.Err())

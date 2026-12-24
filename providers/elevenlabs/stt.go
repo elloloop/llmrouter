@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // sttErrorBodyLimit caps how many bytes of an upstream STT error body
@@ -33,45 +34,52 @@ const sttErrorBodyLimit = 8 * 1024
 // JSON object with a "diarize" key, that boolean is forwarded as the
 // `diarize` multipart field.
 func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultSTTModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, providerName, model)
+
 	body, contentType, err := buildTranscriptionBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.cfg.BaseURL+"/v1/speech-to-text", body)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", contentType)
 	hreq.Header.Set("xi-api-key", p.cfg.APIKey)
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		snippet := readErrorBody(resp.Body, sttErrorBodyLimit)
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("elevenlabs: read transcription body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("elevenlabs: read transcription body: %w", err))
 	}
 
 	segment, err := decodeTranscriptionResponse(raw)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	stream, _, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 	go func() {
 		hooks.Send(segment)
 		hooks.Finish(nil)

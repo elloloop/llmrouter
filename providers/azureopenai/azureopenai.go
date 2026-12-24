@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 	"github.com/elloloop/llmrouter/internal/openaiwire"
 )
 
@@ -158,9 +159,11 @@ func (p *Provider) Name() string { return "azureopenai" }
 // OpenAI deployment and returns a llmrouter.Stream that yields normalized
 // chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, "azureopenai", req.Model)
+
 	body, err := buildRequestBody(req, p.apiVersion)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	endpoint := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s",
@@ -168,7 +171,7 @@ func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatReque
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
@@ -176,10 +179,10 @@ func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatReque
 	if p.aadSource != nil {
 		token, terr := p.aadSource(ctx)
 		if terr != nil {
-			return nil, fmt.Errorf("azureopenai: AAD token source: %w", terr)
+			return nil, tel.Fail(fmt.Errorf("azureopenai: AAD token source: %w", terr))
 		}
 		if strings.TrimSpace(token) == "" {
-			return nil, fmt.Errorf("azureopenai: AAD token source returned empty token")
+			return nil, tel.Fail(fmt.Errorf("azureopenai: AAD token source returned empty token"))
 		}
 		hreq.Header.Set("Authorization", "Bearer "+token)
 	} else {
@@ -188,19 +191,20 @@ func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatReque
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
 		resp.Body.Close()
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   "azureopenai",
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pumpSSE(sctx, resp, hooks)
 	return stream, nil
 }

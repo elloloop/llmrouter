@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -39,31 +40,43 @@ const (
 // InvokeModel call (we batch client-side), Cohere models accept up to
 // 96 in a single call.
 func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmrouter.EmbedResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpEmbeddings, providerName, req.Model)
+
 	client, err := p.resolveClient(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("bedrock: aws config: %w", err)
+		return nil, tel.Fail(fmt.Errorf("bedrock: aws config: %w", err))
 	}
 
+	var (
+		resp *llmrouter.EmbedResponse
+		eerr error
+	)
 	family := bedrockFamily(req.Model)
 	switch family {
 	case familyTitan:
 		if strings.Contains(req.Model, "image") {
-			return nil, &llmrouter.ErrUpstream{
+			eerr = &llmrouter.ErrUpstream{
 				Provider:   providerName,
 				StatusCode: 0,
 				Body:       "multimodal embeddings not supported in v0.3",
 			}
+		} else {
+			resp, eerr = p.embedTitan(ctx, client, req)
 		}
-		return p.embedTitan(ctx, client, req)
 	case familyCohere:
-		return p.embedCohere(ctx, client, req)
+		resp, eerr = p.embedCohere(ctx, client, req)
 	default:
-		return nil, &llmrouter.ErrUpstream{
+		eerr = &llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: 0,
 			Body:       "unknown embedding model family: " + req.Model,
 		}
 	}
+	if eerr != nil {
+		return nil, tel.Fail(eerr)
+	}
+	tel.Finish(resp.Model, resp.Usage, nil)
+	return resp, nil
 }
 
 // embedTitan calls InvokeModel once per input string (Titan accepts a

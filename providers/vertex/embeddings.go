@@ -8,6 +8,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // Embed implements llmrouter.Embedder against Vertex AI's EmbedContent
@@ -18,11 +19,13 @@ import (
 // Vertex does not surface token usage on embeddings, so EmbedResponse.Usage
 // is always nil. SDK errors are mapped to *llmrouter.ErrUpstream.
 func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmrouter.EmbedResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpEmbeddings, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("vertex: embed requires model")
+		return nil, tel.Fail(fmt.Errorf("vertex: embed requires model"))
 	}
 	if len(req.Inputs) == 0 {
-		return nil, fmt.Errorf("vertex: embed requires at least one input")
+		return nil, tel.Fail(fmt.Errorf("vertex: embed requires at least one input"))
 	}
 
 	cfg := buildEmbedConfig(req)
@@ -34,19 +37,21 @@ func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmr
 		}}
 		resp, err := p.client.Models.EmbedContent(ctx, req.Model, contents, cfg)
 		if err != nil {
-			return nil, wrapSDKError(err)
+			return nil, tel.Fail(wrapSDKError(err))
 		}
 		values, err := extractFirstEmbedding(resp)
 		if err != nil {
-			return nil, fmt.Errorf("vertex: input %d: %w", i, err)
+			return nil, tel.Fail(fmt.Errorf("vertex: input %d: %w", i, err))
 		}
 		out[i] = values
 	}
 
-	return &llmrouter.EmbedResponse{
+	res := &llmrouter.EmbedResponse{
 		Model:      req.Model,
 		Embeddings: out,
-	}, nil
+	}
+	tel.Finish(res.Model, res.Usage, nil)
+	return res, nil
 }
 
 // buildEmbedConfig assembles an EmbedContentConfig from the typed request.

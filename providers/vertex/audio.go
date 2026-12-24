@@ -12,6 +12,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // audioWAVDefaultRate is the fallback sample rate when the upstream MIME
@@ -27,11 +28,13 @@ const audioWAVDefaultRate = 24000
 // header before delivery and ContentType becomes "audio/wav". Otherwise
 // the bytes pass through with the upstream MIME type.
 func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("vertex: speak requires model")
+		return nil, tel.Fail(fmt.Errorf("vertex: speak requires model"))
 	}
 	if req.Input == "" {
-		return nil, fmt.Errorf("vertex: speak requires input")
+		return nil, tel.Fail(fmt.Errorf("vertex: speak requires input"))
 	}
 
 	contents := []*genai.Content{{
@@ -42,17 +45,18 @@ func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llm
 
 	resp, err := p.client.Models.GenerateContent(ctx, req.Model, contents, cfg)
 	if err != nil {
-		return nil, wrapSDKError(err)
+		return nil, tel.Fail(wrapSDKError(err))
 	}
 	mime, audio, err := extractFirstInlineAudio(resp)
 	if err != nil {
-		return nil, fmt.Errorf("vertex: %w", err)
+		return nil, tel.Fail(fmt.Errorf("vertex: %w", err))
 	}
 
 	contentType, data := finalizeAudio(req.Format, mime, audio)
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = contentType
+	hooks = tel.WrapAudioHooks(hooks)
 	go func() {
 		if sctx.Err() != nil {
 			hooks.Finish(sctx.Err())
@@ -163,16 +167,18 @@ func wrapPCMAsWAV(pcm []byte, sampleRate, channels, bitsPerSample int) []byte {
 // prompt. Inline audio only — for >20 MiB inputs, use the Files API
 // directly. The response is emitted as one Final TranscriptSegment.
 func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("vertex: transcribe requires model")
+		return nil, tel.Fail(fmt.Errorf("vertex: transcribe requires model"))
 	}
 	if req.Audio == nil {
-		return nil, fmt.Errorf("vertex: transcribe requires audio")
+		return nil, tel.Fail(fmt.Errorf("vertex: transcribe requires audio"))
 	}
 
 	audioBytes, err := io.ReadAll(req.Audio)
 	if err != nil {
-		return nil, fmt.Errorf("vertex: read audio: %w", err)
+		return nil, tel.Fail(fmt.Errorf("vertex: read audio: %w", err))
 	}
 
 	mime := req.AudioFormat
@@ -190,14 +196,15 @@ func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeReque
 
 	resp, err := p.client.Models.GenerateContent(ctx, req.Model, contents, nil)
 	if err != nil {
-		return nil, wrapSDKError(err)
+		return nil, tel.Fail(wrapSDKError(err))
 	}
 	text, err := extractTranscriptText(resp)
 	if err != nil {
-		return nil, fmt.Errorf("vertex: %w", err)
+		return nil, tel.Fail(fmt.Errorf("vertex: %w", err))
 	}
 
 	stream, sctx, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 	go func() {
 		if sctx.Err() != nil {
 			hooks.Finish(sctx.Err())

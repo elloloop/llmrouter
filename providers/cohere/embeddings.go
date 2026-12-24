@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // Embed implements llmrouter.Embedder against the Cohere /v2/embed endpoint.
@@ -29,15 +30,17 @@ import (
 // Non-2xx responses are surfaced as *llmrouter.ErrUpstream with up to 8 KiB
 // of the response body retained for diagnostics.
 func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmrouter.EmbedResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpEmbeddings, providerName, req.Model)
+
 	body, err := buildEmbedRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		p.cfg.BaseURL+"/embed", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "application/json")
@@ -45,24 +48,29 @@ func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmr
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("cohere: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("cohere: http: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, errBodyCap))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("cohere: read embed body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("cohere: read embed body: %w", err))
 	}
-	return decodeEmbedResponse(raw)
+	out, err := decodeEmbedResponse(raw)
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(out.Model, out.Usage, nil)
+	return out, nil
 }
 
 // buildEmbedRequestBody assembles the outgoing JSON body for /v2/embed.

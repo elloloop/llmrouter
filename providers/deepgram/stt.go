@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -85,20 +86,22 @@ func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeReque
 // transcribeBatch performs a synchronous POST to /v1/listen and emits a
 // single Final TranscriptSegment.
 func (p *Provider) transcribeBatch(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, providerName, req.Model)
+
 	endpoint, err := buildListenURL(p.cfg.BaseURL, req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	audioBytes, err := io.ReadAll(req.Audio)
 	if err != nil {
-		return nil, fmt.Errorf("deepgram: read audio: %w", err)
+		return nil, tel.Fail(fmt.Errorf("deepgram: read audio: %w", err))
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		endpoint, bytes.NewReader(audioBytes))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	contentType := req.AudioFormat
 	if contentType == "" {
@@ -110,30 +113,31 @@ func (p *Provider) transcribeBatch(ctx context.Context, req llmrouter.Transcribe
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("deepgram: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("deepgram: http: %w", err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("deepgram: read response: %w", err)
+		return nil, tel.Fail(fmt.Errorf("deepgram: read response: %w", err))
 	}
 
 	segment, err := decodeListenResponse(raw)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	stream, _, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 	go func() {
 		hooks.Send(segment)
 		hooks.Finish(nil)

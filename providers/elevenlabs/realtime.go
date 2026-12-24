@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // defaultOptimizeStreamingLatency is the value sent on the WebSocket
@@ -140,6 +141,12 @@ func (rc *RealtimeContext) writeJSON(ctx context.Context, v any) error {
 // The Model defaults to "eleven_turbo_v2_5" when empty. The Format is
 // mapped to ElevenLabs' `output_format` enum via elevenLabsFormat.
 func (p *Provider) SpeakRealtime(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, *RealtimeContext, error) {
+	model := req.Model
+	if model == "" {
+		model = defaultTTSModel
+	}
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, providerName, model)
+
 	dialURL := buildRealtimeURL(p.cfg.BaseURL, req)
 
 	header := http.Header{}
@@ -151,9 +158,9 @@ func (p *Provider) SpeakRealtime(ctx context.Context, req llmrouter.SpeechReques
 	})
 	if err != nil {
 		if upErr := upstreamFromHandshake(resp, err); upErr != nil {
-			return nil, nil, upErr
+			return nil, nil, tel.Fail(upErr)
 		}
-		return nil, nil, fmt.Errorf("elevenlabs: dial realtime ws: %w", err)
+		return nil, nil, tel.Fail(fmt.Errorf("elevenlabs: dial realtime ws: %w", err))
 	}
 	// Generous read limit: a single base64 audio chunk can be a few hundred KB.
 	conn.SetReadLimit(8 * 1024 * 1024)
@@ -168,19 +175,20 @@ func (p *Provider) SpeakRealtime(ctx context.Context, req llmrouter.SpeechReques
 	bosBytes, _ := json.Marshal(bos)
 	if err := conn.Write(ctx, websocket.MessageText, bosBytes); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "bos write failed")
-		return nil, nil, fmt.Errorf("elevenlabs: send bos: %w", err)
+		return nil, nil, tel.Fail(fmt.Errorf("elevenlabs: send bos: %w", err))
 	}
 
 	if req.Input != "" {
 		firstBytes, _ := json.Marshal(textFrame{Text: req.Input})
 		if err := conn.Write(ctx, websocket.MessageText, firstBytes); err != nil {
 			_ = conn.Close(websocket.StatusInternalError, "first frame write failed")
-			return nil, nil, fmt.Errorf("elevenlabs: send first text frame: %w", err)
+			return nil, nil, tel.Fail(fmt.Errorf("elevenlabs: send first text frame: %w", err))
 		}
 	}
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = realtimeContentType(req.Format)
+	hooks = tel.WrapAudioHooks(hooks)
 
 	rc := &RealtimeContext{
 		conn: conn,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -44,9 +45,11 @@ var rawLiveQueryKeys = []string{
 // endpoint, streams the request audio in real-time-paced binary frames,
 // and emits TranscriptSegments as Results frames arrive.
 func (p *Provider) transcribeStreaming(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, providerName, req.Model)
+
 	wsURL, err := buildLiveURL(p.cfg.BaseURL, req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	headers := http.Header{}
@@ -56,17 +59,18 @@ func (p *Provider) transcribeStreaming(ctx context.Context, req llmrouter.Transc
 		HTTPHeader: headers,
 	})
 	if err != nil {
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: 0,
 			Body:       "deepgram dial: " + err.Error(),
-		}
+		})
 	}
 	// Allow arbitrarily large transcript frames; defaults are tight
 	// enough that long utterances can otherwise blow the limit.
 	conn.SetReadLimit(-1)
 
 	stream, sctx, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 
 	// done coordinates the two pumps so the receiver can call Finish
 	// exactly once, after the sender has stopped writing. We use a

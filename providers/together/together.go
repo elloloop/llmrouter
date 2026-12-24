@@ -24,6 +24,7 @@ import (
 	"net/http"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 	"github.com/elloloop/llmrouter/providers/openai"
 )
 
@@ -43,6 +44,7 @@ const providerName = "together"
 // reaching into the inner openai.Provider's unexported config.
 type Provider struct {
 	inner      *openai.Provider
+	cfg        *llmrouter.Config
 	apiKey     string
 	baseURL    string
 	httpClient *http.Client
@@ -67,6 +69,7 @@ func New(opts ...llmrouter.Option) (*Provider, error) {
 	}
 	return &Provider{
 		inner:      inner,
+		cfg:        cfg,
 		apiKey:     cfg.APIKey,
 		baseURL:    cfg.BaseURL,
 		httpClient: cfg.HTTP(),
@@ -79,7 +82,7 @@ func (p *Provider) Name() string { return providerName }
 // CompletionStream delegates to the inner openai provider and rewrites
 // any *llmrouter.ErrUpstream so its Provider field reads "together".
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
-	stream, err := p.inner.CompletionStream(ctx, req)
+	stream, err := p.inner.CompletionStream(genaitel.WithProvider(ctx, providerName), req)
 	if err != nil {
 		return nil, rewriteUpstreamProvider(err)
 	}

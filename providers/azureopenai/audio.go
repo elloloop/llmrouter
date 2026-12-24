@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // defaultSpeechFormat is the format used when SpeechRequest.Format is empty.
@@ -33,9 +34,11 @@ const speechStreamChunkSize = 8 * 1024
 // When req.Stream is false the audio body arrives as a single chunk;
 // otherwise it is forwarded in 8 KiB chunks.
 func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llmrouter.AudioStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpTTS, "azureopenai", req.Model)
+
 	body, err := buildSpeechRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	endpoint := fmt.Sprintf("%s/openai/deployments/%s/audio/speech?api-version=%s",
@@ -43,29 +46,30 @@ func (p *Provider) Speak(ctx context.Context, req llmrouter.SpeechRequest) (*llm
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	if err := p.applyAuth(ctx, hreq); err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
 		resp.Body.Close()
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   "azureopenai",
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewAudioStream(ctx)
 	stream.ContentType = resp.Header.Get("Content-Type")
+	hooks = tel.WrapAudioHooks(hooks)
 	go pumpAudio(sctx, resp, req.Stream, hooks)
 	return stream, nil
 }
@@ -159,9 +163,11 @@ func pumpAudio(ctx context.Context, resp *http.Response, streaming bool, hooks l
 // is accepted but ignored in v0.3; a single Final TranscriptSegment is
 // always emitted.
 func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpSTT, "azureopenai", req.Model)
+
 	body, contentType, err := buildTranscriptionBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	endpoint := fmt.Sprintf("%s/openai/deployments/%s/audio/transcriptions?api-version=%s",
@@ -169,31 +175,31 @@ func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeReque
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", contentType)
 	if err := p.applyAuth(ctx, hreq); err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   "azureopenai",
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("azureopenai: read transcription body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("azureopenai: read transcription body: %w", err))
 	}
 
 	format := req.ResponseFormat
@@ -202,10 +208,11 @@ func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeReque
 	}
 	segment, err := decodeTranscriptionResponse(format, raw)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	stream, _, hooks := llmrouter.NewTranscriptStream(ctx)
+	hooks = tel.WrapTranscriptHooks(hooks)
 	go func() {
 		hooks.Send(segment)
 		hooks.Finish(nil)

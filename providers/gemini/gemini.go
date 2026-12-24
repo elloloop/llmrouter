@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -60,15 +61,17 @@ func (p *Provider) Name() string { return providerName }
 // CompletionStream issues a streaming :streamGenerateContent request and
 // returns a Stream that yields OpenAI-shaped chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	body, err := buildGeminiBody(req)
 	if err != nil {
-		return nil, fmt.Errorf("gemini: build request: %w", err)
+		return nil, tel.Fail(fmt.Errorf("gemini: build request: %w", err))
 	}
 
 	url := fmt.Sprintf("%s/models/%s:streamGenerateContent?alt=sse", p.cfg.BaseURL, req.Model)
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
@@ -76,19 +79,20 @@ func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatReque
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("gemini: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("gemini: http: %w", err))
 	}
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pump(sctx, resp, req.Model, hooks)
 	return stream, nil
 }

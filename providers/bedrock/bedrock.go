@@ -29,6 +29,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -115,17 +116,20 @@ func (p *Provider) Name() string { return providerName }
 // CompletionStream issues a streaming Bedrock ConverseStream request and
 // returns a Stream that yields OpenAI-shaped chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	client, err := p.resolveClient(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("bedrock: aws config: %w", err)
+		return nil, tel.Fail(fmt.Errorf("bedrock: aws config: %w", err))
 	}
 	input := buildConverseStreamInput(req)
 	output, err := client.ConverseStream(ctx, input)
 	if err != nil {
-		return nil, wrapUpstream(err)
+		return nil, tel.Fail(wrapUpstream(err))
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pump(sctx, output, req.Model, hooks)
 	return stream, nil
 }

@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -206,38 +207,41 @@ func (p *Provider) Name() string { return providerName }
 // then translates the Anthropic SSE response into normalised
 // llmrouter Chunks.
 func (p *Provider) CompletionStream(ctx context.Context, req llmrouter.ChatRequest) (*llmrouter.Stream, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpChat, providerName, req.Model)
+
 	body, err := buildBody(req)
 	if err != nil {
-		return nil, fmt.Errorf("vertexanthropic: build request: %w", err)
+		return nil, tel.Fail(fmt.Errorf("vertexanthropic: build request: %w", err))
 	}
 
 	url := p.endpointURL(req.Model)
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
 	if err := p.applyAuth(ctx, hreq); err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("vertexanthropic: http: %w", err)
+		return nil, tel.Fail(fmt.Errorf("vertexanthropic: http: %w", err))
 	}
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   providerName,
 			StatusCode: resp.StatusCode,
 			Body:       string(b),
-		}
+		})
 	}
 
 	stream, sctx, hooks := llmrouter.NewStream(ctx)
+	hooks = tel.WrapChatHooks(hooks)
 	go pump(sctx, resp, req.Model, hooks)
 	return stream, nil
 }

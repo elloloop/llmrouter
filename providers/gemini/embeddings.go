@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 const (
@@ -30,16 +31,28 @@ const (
 // Gemini does NOT return token usage on embedding endpoints — Usage is nil.
 // Non-2xx responses become *llmrouter.ErrUpstream with up to 8 KiB of body.
 func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmrouter.EmbedResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpEmbeddings, providerName, req.Model)
+
 	if req.Model == "" {
-		return nil, fmt.Errorf("gemini: embed requires model")
+		return nil, tel.Fail(fmt.Errorf("gemini: embed requires model"))
 	}
 	if len(req.Inputs) == 0 {
-		return nil, fmt.Errorf("gemini: embed requires at least one input")
+		return nil, tel.Fail(fmt.Errorf("gemini: embed requires at least one input"))
 	}
+	var (
+		out *llmrouter.EmbedResponse
+		err error
+	)
 	if len(req.Inputs) == 1 {
-		return p.embedSingle(ctx, req)
+		out, err = p.embedSingle(ctx, req)
+	} else {
+		out, err = p.embedBatch(ctx, req)
 	}
-	return p.embedBatch(ctx, req)
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(out.Model, out.Usage, nil)
+	return out, nil
 }
 
 // embedSingle issues a POST to :embedContent for a single input string.

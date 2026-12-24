@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // Embed implements llmrouter.Embedder against an Azure OpenAI
@@ -20,9 +21,11 @@ import (
 //
 // Non-2xx responses are surfaced as *llmrouter.ErrUpstream.
 func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmrouter.EmbedResponse, error) {
+	ctx, tel := genaitel.Start(ctx, p.cfg, genaitel.OpEmbeddings, "azureopenai", req.Model)
+
 	body, err := buildEmbedRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	endpoint := fmt.Sprintf("%s/openai/deployments/%s/embeddings?api-version=%s",
@@ -30,34 +33,39 @@ func (p *Provider) Embed(ctx context.Context, req llmrouter.EmbedRequest) (*llmr
 
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "application/json")
 	if err := p.applyAuth(ctx, hreq); err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 
 	resp, err := p.cfg.HTTP().Do(hreq)
 	if err != nil {
-		return nil, err
+		return nil, tel.Fail(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		snippet := readUpstreamErrorBody(resp.Body)
-		return nil, &llmrouter.ErrUpstream{
+		return nil, tel.Fail(&llmrouter.ErrUpstream{
 			Provider:   "azureopenai",
 			StatusCode: resp.StatusCode,
 			Body:       snippet,
-		}
+		})
 	}
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("azureopenai: read embeddings body: %w", err)
+		return nil, tel.Fail(fmt.Errorf("azureopenai: read embeddings body: %w", err))
 	}
-	return decodeEmbeddingsResponse(raw)
+	out, err := decodeEmbeddingsResponse(raw)
+	if err != nil {
+		return nil, tel.Fail(err)
+	}
+	tel.Finish(out.Model, out.Usage, nil)
+	return out, nil
 }
 
 // applyAuth sets the Authorization or api-key header on the request,

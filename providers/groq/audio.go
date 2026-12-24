@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/elloloop/llmrouter"
+	"github.com/elloloop/llmrouter/internal/genaitel"
 )
 
 // Transcribe delegates to the inner openai provider's STT implementation
@@ -14,7 +15,7 @@ import (
 //
 // Groq does not host TTS, so no Speak method is implemented here.
 func (p *Provider) Transcribe(ctx context.Context, req llmrouter.TranscribeRequest) (*llmrouter.TranscriptStream, error) {
-	stream, err := p.inner.Transcribe(ctx, req)
+	stream, err := p.inner.Transcribe(genaitel.WithProvider(ctx, providerName), req)
 	if err != nil {
 		return nil, rewriteUpstreamProvider(err)
 	}
